@@ -12,7 +12,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const uploadSection = document.getElementById('upload-section');
     const statusSection = document.getElementById('status-section');
     const resultSection = document.getElementById('result-section');
-    const historySection = document.getElementById('history-section');
     
     const statusTitle = document.getElementById('status-title');
     const statusMessage = document.getElementById('status-message');
@@ -22,13 +21,47 @@ document.addEventListener('DOMContentLoaded', () => {
     const downloadBtn = document.getElementById('download-btn');
     const pdfViewer = document.getElementById('pdf-viewer');
     const convertAnotherBtn = document.getElementById('convert-another-btn');
-    const historyList = document.getElementById('history-list');
 
     // Allowed extensions
     const ALLOWED_EXTENSIONS = ['.xlsx', '.xls'];
 
-    // Load conversion history on startup
-    renderHistory();
+    // --- Global state for cleanup (prevents timer/XHR leaks) ---
+    let activePollingTimeout = null;
+    let activeXHR = null;
+    let isPageUnloading = false;
+    const MAX_POLLING_ATTEMPTS = 40; // ~60 seconds max polling
+
+    // --- Cleanup on page unload: prevents orphaned timers and XHR callbacks ---
+    window.addEventListener('beforeunload', () => {
+        isPageUnloading = true;
+        cleanupPendingRequests();
+    });
+
+    // Also clean up if user navigates via the browser's back/forward cache
+    // (pageshow/pagehide events)
+    window.addEventListener('pagehide', () => {
+        isPageUnloading = true;
+        cleanupPendingRequests();
+    });
+
+    /**
+     * Cancels any pending AJAX requests and polling timers to prevent
+     * memory leaks from orphaned closures.
+     */
+    function cleanupPendingRequests() {
+        if (activePollingTimeout) {
+            clearTimeout(activePollingTimeout);
+            activePollingTimeout = null;
+        }
+        if (activeXHR) {
+            try {
+                activeXHR.abort();
+            } catch (e) {
+                // Ignore abort errors
+            }
+            activeXHR = null;
+        }
+    }
 
     // Setup Drag and Drop events
     ['dragenter', 'dragover'].forEach(eventName => {
@@ -102,10 +135,12 @@ document.addEventListener('DOMContentLoaded', () => {
      * @param {File} file 
      */
     function uploadFile(file) {
+        // Cancel any previous pending requests before starting a new one
+        cleanupPendingRequests();
+
         // Toggle view states
         uploadSection.classList.add('hidden');
         statusSection.classList.remove('hidden');
-        historySection.classList.add('hidden');
         
         // Reset progress bar
         updateProgress(0, 'Subiendo archivo...', 'Transmitiendo archivo al servidor...');
@@ -114,6 +149,7 @@ document.addEventListener('DOMContentLoaded', () => {
         formData.append('file', file);
 
         const xhr = new XMLHttpRequest();
+        activeXHR = xhr;  // Track globally for cleanup
         
         // Track upload progress
         xhr.upload.addEventListener('progress', (e) => {
@@ -130,6 +166,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Response handler
         xhr.addEventListener('load', () => {
+            // If page is unloading, ignore the response to prevent use-after-free
+            if (isPageUnloading) return;
+            activeXHR = null;
+
             let response = {};
             let isJson = true;
             try {
@@ -161,11 +201,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Connection error handler
         xhr.addEventListener('error', () => {
+            if (isPageUnloading) return;
+            activeXHR = null;
             handleUploadError('Error de red. No se pudo conectar con el servidor.');
         });
 
         // Timeout handler
         xhr.addEventListener('timeout', () => {
+            if (isPageUnloading) return;
+            activeXHR = null;
             handleUploadError('El tiempo de espera de la petición ha expirado.');
         });
 
@@ -175,15 +219,30 @@ document.addEventListener('DOMContentLoaded', () => {
 
     /**
      * Polls the status of the background conversion job.
+     * Includes a maximum attempt limit to prevent infinite polling.
      * @param {string} jobId 
      * @param {string} fileName 
      * @param {number} errorCount Number of consecutive network errors encountered
+     * @param {number} totalAttempts Total number of polling attempts so far
      */
-    function pollJobStatus(jobId, fileName, errorCount = 0) {
+    function pollJobStatus(jobId, fileName, errorCount = 0, totalAttempts = 0) {
+        // Guard: stop polling if page is unloading
+        if (isPageUnloading) return;
+
+        // Enforce maximum polling attempts to prevent infinite retry loop (memory leak prevention)
+        if (totalAttempts >= MAX_POLLING_ATTEMPTS) {
+            handleUploadError('La conversión está tomando demasiado tiempo. Por favor, intenta de nuevo.');
+            return;
+        }
+
         const xhr = new XMLHttpRequest();
+        activeXHR = xhr;  // Track globally for cleanup
         xhr.open('GET', `/status/${jobId}`, true);
         
         xhr.addEventListener('load', () => {
+            if (isPageUnloading) return;
+            activeXHR = null;
+
             let response = {};
             let isJson = true;
             try {
@@ -196,8 +255,9 @@ document.addEventListener('DOMContentLoaded', () => {
             if (xhr.status === 200 && isJson) {
                 if (response.status === 'processing') {
                     // Continue polling in 1.5 seconds
-                    setTimeout(() => {
-                        pollJobStatus(jobId, fileName, 0);
+                    activePollingTimeout = setTimeout(() => {
+                        activePollingTimeout = null;
+                        pollJobStatus(jobId, fileName, 0, totalAttempts + 1);
                     }, 1500);
                 } else if (response.status === 'completed') {
                     showResults(response.data, fileName);
@@ -217,10 +277,14 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         xhr.addEventListener('error', () => {
+            if (isPageUnloading) return;
+            activeXHR = null;
+
             // Retry a few times on temporary network issues
             if (errorCount < 5) {
-                setTimeout(() => {
-                    pollJobStatus(jobId, fileName, errorCount + 1);
+                activePollingTimeout = setTimeout(() => {
+                    activePollingTimeout = null;
+                    pollJobStatus(jobId, fileName, errorCount + 1, totalAttempts + 1);
                 }, 2000);
             } else {
                 handleUploadError('Error de conexión persistente. No se pudo obtener el estado de la conversión.');
@@ -244,6 +308,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     /**
      * Switches view to the result page, loads PDF preview, and updates local storage history.
+     * Cleans up previous iframe content before loading new PDF to release browser memory.
      * @param {object} data 
      * @param {string} originalName 
      */
@@ -254,16 +319,23 @@ document.addEventListener('DOMContentLoaded', () => {
         resultFileInfo.textContent = `${originalName} → PDF`;
         downloadBtn.href = data.download_url;
         
-        // Load PDF preview in iframe
-        pdfViewer.src = data.preview_url;
+        // Clean up previous iframe content before assigning new src
+        // This helps the browser GC reclaim the previous PDF document and its resources
+        pdfViewer.src = '';
+        // Force iframe content reset for better memory release on some browsers
+        try {
+            if (pdfViewer.contentDocument) {
+                pdfViewer.contentDocument.location.replace('about:blank');
+            }
+        } catch (e) {
+            // Cross-origin errors on about:blank are safe to ignore
+        }
 
-        // Save conversion record to history
-        saveToHistory({
-            filename: data.filename,
-            displayName: originalName.rsplit('.', 1)[0] + '.pdf',
-            downloadUrl: data.download_url,
-            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        // Set new PDF source after a microtask to ensure cleanup has propagated
+        requestAnimationFrame(() => {
+            pdfViewer.src = data.preview_url;
         });
+
     }
 
     /**
@@ -273,74 +345,33 @@ document.addEventListener('DOMContentLoaded', () => {
     function handleUploadError(errorText) {
         statusSection.classList.add('hidden');
         uploadSection.classList.remove('hidden');
-        renderHistory(); // restore history display if applicable
         showToast(errorText);
     }
 
     /**
      * Resets application views back to clean upload screen.
+     * Cleans up iframe to release PDF resources.
      */
     function resetAppStates() {
+        // Cancel any pending requests/timers to prevent orphaned closures
+        cleanupPendingRequests();
+
         // Clear input files
         fileInput.value = '';
+        
+        // Clean up iframe to release PDF resources from previous conversion
         pdfViewer.src = '';
+        try {
+            if (pdfViewer.contentDocument) {
+                pdfViewer.contentDocument.location.replace('about:blank');
+            }
+        } catch (e) {
+            // Cross-origin errors are safe to ignore
+        }
         
         // Toggle elements
         resultSection.classList.add('hidden');
         uploadSection.classList.remove('hidden');
-        renderHistory();
-    }
-
-    /**
-     * Saves a converted file record to local storage history (limits to last 5).
-     * @param {object} item 
-     */
-    function saveToHistory(item) {
-        let history = JSON.parse(localStorage.getItem('sheetpdf_history') || '[]');
-        // Prepend and limit
-        history.unshift(item);
-        history = history.slice(0, 5);
-        localStorage.setItem('sheetpdf_history', JSON.stringify(history));
-    }
-
-    /**
-     * Renders local storage history in the recent conversions card.
-     */
-    function renderHistory() {
-        const history = JSON.parse(localStorage.getItem('sheetpdf_history') || '[]');
-        if (history.length === 0) {
-            historySection.style.display = 'none';
-            return;
-        }
-
-        historySection.style.display = 'block';
-        historyList.innerHTML = '';
-
-        history.forEach(item => {
-            const li = document.createElement('li');
-            li.className = 'history-item';
-            li.innerHTML = `
-                <div class="history-item-left">
-                    <svg class="history-item-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M14 2H6C5.46957 2 4.96086 2.21071 4.58579 2.58579C4.21071 2.96086 4 3.46957 4 4V20C4 20.5304 4.21071 21.0391 4.58579 21.4142C4.96086 21.7893 5.46957 22 6 22H18C18.5304 22 19.0391 21.7893 19.4142 21.4142C19.7893 21.0391 20 20.5304 20 20V8L14 2Z"></path>
-                        <path d="M14 2V8H20"></path>
-                    </svg>
-                    <span class="history-item-name" title="${item.displayName}">${item.displayName}</span>
-                    <span class="history-item-time">${item.time}</span>
-                </div>
-                <div class="history-item-actions">
-                    <a href="${item.downloadUrl}" class="history-btn-download">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon-sm">
-                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                            <polyline points="7 10 12 15 17 10"></polyline>
-                            <line x1="12" y1="15" x2="12" y2="3"></line>
-                        </svg>
-                        Descargar
-                    </a>
-                </div>
-            `;
-            historyList.appendChild(li);
-        });
     }
 
     /**
@@ -372,7 +403,9 @@ document.addEventListener('DOMContentLoaded', () => {
             toast.style.transform = 'translateY(10px)';
             toast.style.transition = 'all 0.5s ease';
             setTimeout(() => {
-                toast.remove();
+                if (toast.parentNode) {
+                    toast.remove();
+                }
             }, 500);
         }, 5000);
     }

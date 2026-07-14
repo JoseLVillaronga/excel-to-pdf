@@ -12,7 +12,6 @@
 *   **Interfaz de Usuario Premium**: Dashboard oscuro con estética minimalista de estilo *Obsidian* y efectos de cristal (*glassmorphism*).
 *   **Subida Asíncrona Inteligente**: Soporte completo para arrastrar y soltar archivos (Drag & Drop) con barra de progreso dinámica en tiempo real.
 *   **Vista Previa Integrada**: Visualiza el PDF generado directamente en un iframe incrustado en el navegador antes de descargarlo.
-*   **Historial de Conversiones**: Sección con acceso rápido a las descargas de archivos procesados recientemente durante tu sesión, persistido mediante `localStorage`.
 *   **Seguridad y Aislamiento**: Cada conversión se ejecuta en una sandbox temporal de LibreOffice para evitar conflictos en accesos simultáneos.
 *   **Auto-Limpieza**: Limpieza automática programada de archivos subidos y generados que superen los 15 minutos de antigüedad para optimizar el almacenamiento.
 
@@ -42,17 +41,29 @@ Sigue estos pasos para levantar la aplicación en tu entorno local:
     source venv/bin/activate
     ```
 
-3.  **Instalar dependencias**:
+3.  **Instalar dependencias desde requirements.txt**:
     ```bash
-    pip install flask
+    pip install -r requirements.txt
     ```
 
-4.  **Iniciar el servidor de desarrollo**:
+4.  **Iniciar el servidor de desarrollo** (Flask dev server):
     ```bash
     python3 app.py
     ```
+    O con **Gunicorn** (recomendado para producción):
+    ```bash
+    gunicorn wsgi:app -b 0.0.0.0:8400 -w 1 --threads 4 --worker-class gthread --timeout 60 --access-logfile - --error-logfile -
+    ```
 
 La aplicación estará disponible escuchando en el puerto **8400**: [http://localhost:8400](http://localhost:8400)
+
+> **Nota sobre Gunicorn**: Gunicorn es el servidor WSGI recomendado para entornos productivos. A diferencia del servidor de desarrollo de Flask:
+> - Usa **worker gthread** (1 proceso, 4 hilos) en lugar de múltiples procesos, porque el job tracking (`dict jobs`) está en memoria del proceso
+> - **Timeout automático** que mata workers colgados (evita procesos zombies)
+> - **Menor consumo de memoria** al no incluir debugger/reloader
+> - **Logging estructurado** a stderr/stdout para systemd/journalctl
+>
+> ⚠ No usar `-w` > 1 (multi-proceso): cada proceso tiene su propio `dict jobs` y el endpoint `/status/<job_id>` fallaría si cae en un worker distinto al que procesó la conversión.
 
 ---
 

@@ -22,12 +22,12 @@ fi
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVICE_NAME="excel-to-pdf"
 SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
-PYTHON_BIN="${APP_DIR}/venv/bin/python"
+GUNICORN_BIN="${APP_DIR}/venv/bin/gunicorn"
 
-# Verify python virtualenv executable exists
-if [ ! -f "$PYTHON_BIN" ]; then
-  echo "Error: No se encontró el intérprete de Python en: ${PYTHON_BIN}"
-  echo "Asegúrate de haber creado el entorno virtual (venv) en el directorio del proyecto."
+# Verify gunicorn binary exists in virtualenv
+if [ ! -f "$GUNICORN_BIN" ]; then
+  echo "Error: No se encontró Gunicorn en: ${GUNICORN_BIN}"
+  echo "Asegúrate de tenerlo instalado en el venv: pip install gunicorn"
   exit 1
 fi
 
@@ -47,10 +47,18 @@ After=network.target
 [Service]
 User=${REAL_USER}
 WorkingDirectory=${APP_DIR}
-ExecStart=${PYTHON_BIN} app.py
+# Gunicorn con gthread: 1 proceso, 4 hilos.
+# Usar hilos (no procesos separados) es OBLIGATORIO porque el dict 'jobs'
+# se almacena en memoria del proceso. Con -w 2, cada worker tiene su propio
+# dict y /status/job_id falla si cae en el worker incorrecto.
+# Timeout=60 da a LibreOffice 60s máximo antes de matar el worker.
+# Los hilos comparten memoria (dict jobs), los procesos no.
+# ThreadPoolExecutor dentro de la app tiene max_workers=3 para LibreOffice.
+ExecStart=${GUNICORN_BIN} wsgi:app -b 0.0.0.0:8400 -w 1 --threads 4 --worker-class gthread --timeout 60 --access-logfile - --error-logfile -
 Restart=always
 RestartSec=5
 Environment=PYTHONUNBUFFERED=1
+Environment=FLASK_DEBUG=false
 
 [Install]
 WantedBy=multi-user.target
@@ -70,6 +78,11 @@ systemctl enable "${SERVICE_NAME}.service"
 echo "Iniciando el servicio ${SERVICE_NAME}..."
 systemctl start "${SERVICE_NAME}.service"
 
+echo ""
+echo "⚠  Nota: Gunicorn usa 1 worker con 4 hilos (gthread)."
+echo "   NO usar -w multi-proceso porque el job tracking está en memoria."
+echo "   Si tu servidor tiene ≥4 cores, prueba --threads 8."
+echo ""
 echo "=========================================================="
 echo "✓ ¡Servicio systemd instalado e iniciado con éxito!"
 echo "=========================================================="
