@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SheetPDF - Conversor de Excel a PDF</title>
+    <meta name="description" content="Convierte tus hojas de cálculo Excel (.xlsx, .xls) a documentos PDF con alta calidad directamente en tu navegador de forma rápida y sencilla.">
+    
+    <!-- Favicon -->
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/favicon.png') }}">
+
+    <!-- Open Graph / Social Media Previews -->
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="SheetPDF - Conversor de Excel a PDF">
+    <meta property="og:description" content="Convierte tus hojas de cálculo Excel (.xlsx, .xls) a documentos PDF con alta calidad directamente en tu navegador de forma rápida y sencilla.">
+    <meta property="og:image" content="{{ url_for('static', filename='img/og-image.png') }}">
+
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <!-- Stylesheet -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <!-- Favicon placeholder or subtle CSS logo -->
+    <style>
+        /* Small inline favicon style or fallback */
+    </style>
+</head>
+<body>
+    <div class="app-container">
+        <!-- Background decorative glows -->
+        <div class="bg-glow bg-glow-1"></div>
+        <div class="bg-glow bg-glow-2"></div>
+
+        <header class="app-header">
+            <div class="logo-container">
+                <div class="logo-icon">
+                    <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M14 2H6C5.46957 2 4.96086 2.21071 4.58579 2.58579C4.21071 2.96086 4 3.46957 4 4V20C4 20.5304 4.21071 21.0391 4.58579 21.4142C4.96086 21.7893 5.46957 22 6 22H18C18.5304 22 19.0391 21.7893 19.4142 21.4142C19.7893 21.0391 20 20.5304 20 20V8L14 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        <path d="M14 2V8H20" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        <path d="M8 13H16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        <path d="M8 17H16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        <path d="M10 9H8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                </div>
+                <div class="logo-text">Sheet<span>PDF</span></div>
+            </div>
+            <p class="app-tagline">Convierte hojas de cálculo de Excel a PDF con calidad profesional de manera instantánea.</p>
+        </header>
+
+        <main class="app-main">
+            <!-- Upload Container -->
+            <section class="card upload-card" id="upload-section">
+                <h1 class="section-title">Subir Archivo Excel</h1>
+                <p class="section-desc">Arrastra tu archivo o haz clic para seleccionarlo de tu ordenador. Formatos soportados: .xlsx y .xls.</p>
+                
+                <div class="drop-zone" id="drop-zone">
+                    <div class="drop-zone-content">
+                        <div class="upload-cloud-icon">
+                            <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <path d="M21 15V19C21 19.5304 20.7893 20.0391 20.4142 20.4142C20.0391 20.7893 19.5304 21 19 21H5C4.46957 21 3.96086 20.7893 3.58579 20.4142C3.21071 20.0391 3 19.5304 3 19V15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                <path d="M17 8L12 3L7 8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                <path d="M12 3V15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                            </svg>
+                        </div>
+                        <span class="drop-zone-text" id="drop-zone-label">Arrastra tu archivo aquí o haz clic</span>
+                        <span class="drop-zone-info">Límite de tamaño: 16 MB</span>
+                        <button type="button" class="btn btn-secondary" id="browse-btn">Seleccionar Archivo</button>
+                    </div>
+                    <input type="file" id="file-input" name="file" accept=".xlsx, .xls" style="display: none;">
+                </div>
+            </section>
+
+            <!-- Loading Container -->
+            <section class="card status-card hidden" id="status-section">
+                <div class="status-content">
+                    <div class="spinner-container">
+                        <div class="spinner"></div>
+                    </div>
+                    <h2 class="status-title" id="status-title">Subiendo archivo...</h2>
+                    <p class="status-message" id="status-message">Por favor espera un momento mientras enviamos tu archivo al servidor.</p>
+                    
+                    <div class="progress-bar-container">
+                        <div class="progress-bar" id="progress-bar" style="width: 0%;"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Results Container -->
+            <section class="card result-card hidden" id="result-section">
+                <div class="result-header">
+                    <div class="success-icon-container">
+                        <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M22 11.08V12C21.9968 14.1705 21.3418 16.29 20.1171 18.079C18.8924 19.868 17.1528 21.2144 15.1184 21.9442C13.084 22.674 10.8529 22.753 8.76547 22.1709C6.67803 21.5888 4.83446 20.3731 3.47214 18.6809C2.10982 16.9887 1.29471 14.9009 1.13076 12.689C0.96681 10.4772 1.46141 8.25264 2.55106 6.30106C3.6407 4.34947 5.27132 2.76674 7.23438 1.75628C9.19743 0.74582 11.3976 0.35417 13.56 0.630002" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                            <path d="M22 4L12 14.01L9 11.01" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                    </div>
+                    <div class="result-info">
+                        <h2 class="result-title">¡Conversión Exitosa!</h2>
+                        <p class="result-meta" id="result-file-info">archivo_convertido.pdf</p>
+                    </div>
+                </div>
+
+                <div class="preview-container">
+                    <div class="preview-header">
+                        <span>Vista Previa del PDF</span>
+                        <div class="preview-actions">
+                            <a href="#" class="btn btn-primary btn-sm" id="download-btn">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="icon-sm">
+                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                    <polyline points="7 10 12 15 17 10"></polyline>
+                                    <line x1="12" y1="15" x2="12" y2="3"></line>
+                                </svg>
+                                Descargar PDF
+                            </a>
+                        </div>
+                    </div>
+                    <div class="preview-body" id="preview-body">
+                        <!-- Embedded iframe for PDF preview -->
+                        <iframe id="pdf-viewer" src="" title="Vista previa del PDF"></iframe>
+                    </div>
+                </div>
+
+                <div class="result-actions-bottom">
+                    <button type="button" class="btn btn-secondary" id="convert-another-btn">Convertir otro archivo</button>
+                </div>
+            </section>
+
+            <!-- History Section -->
+            <section class="card history-card" id="history-section" style="display: none;">
+                <h3 class="history-title">Conversiones Recientes</h3>
+                <ul class="history-list" id="history-list">
+                    <!-- History items injected via JS -->
+                </ul>
+            </section>
+        </main>
+
+        <footer class="app-footer">
+            <p>&copy; 2026 SheetPDF. Todos los derechos reservados. Procesado seguro con LibreOffice Headless.</p>
+        </footer>
+    </div>
+
+    <!-- JavaScript logic -->
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+</body>
+</html>
